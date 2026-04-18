@@ -1,7 +1,4 @@
 // components/games/HangmanGame.tsx
-// Educational Games — Issue #545
-// Drop into: src/components/games/HangmanGame.tsx
-
 import React, { useState, useCallback, useEffect } from 'react';
 import { HangmanWord, CourseId } from '../../types/games';
 import { getRandomWord } from '../../data/wordBank';
@@ -54,18 +51,33 @@ const GallowsSVG: React.FC<{ wrongCount: number }> = ({ wrongCount }) => (
 const HangmanGame: React.FC<HangmanGameProps> = ({ courseId, difficulty, onGameEnd }) => {
   const [state, setState] = useState<HangmanState>(() => {
     const w = getRandomWord(courseId, difficulty);
-    return { word: w.word.toLowerCase(), hint: w.hint, guessed: new Set(), wrongCount: 0, done: false, won: false };
+    return { 
+      word: w.word.toUpperCase(), 
+      hint: w.hint, 
+      guessed: new Set<string>(), 
+      wrongCount: 0, 
+      done: false, 
+      won: false 
+    };
   });
 
   const newGame = useCallback(() => {
     const w = getRandomWord(courseId, difficulty);
-    setState({ word: w.word.toLowerCase(), hint: w.hint, guessed: new Set(), wrongCount: 0, done: false, won: false });
+    setState({ 
+      word: w.word.toUpperCase(), 
+      hint: w.hint, 
+      guessed: new Set<string>(), 
+      wrongCount: 0, 
+      done: false, 
+      won: false 
+    });
   }, [courseId, difficulty]);
 
   const guessLetter = useCallback((letter: string) => {
     setState(prev => {
       if (prev.done || prev.guessed.has(letter)) return prev;
-      const guessed = new Set(prev.guessed).add(letter);
+      const guessed = new Set(prev.guessed);
+      guessed.add(letter);
       const wrongCount = prev.word.includes(letter) ? prev.wrongCount : prev.wrongCount + 1;
       const won = prev.word.split('').every(c => guessed.has(c));
       const done = won || wrongCount >= MAX_WRONG;
@@ -77,7 +89,10 @@ const HangmanGame: React.FC<HangmanGameProps> = ({ courseId, difficulty, onGameE
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       const key = e.key.toLowerCase();
-      if (/^[a-z]$/.test(key)) guessLetter(key);
+      if (/^[a-z]$/.test(key)) {
+        e.preventDefault();
+        guessLetter(key.toUpperCase());
+      }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
@@ -85,10 +100,12 @@ const HangmanGame: React.FC<HangmanGameProps> = ({ courseId, difficulty, onGameE
 
   // Notify parent when game ends
   useEffect(() => {
-    if (state.done) onGameEnd?.(state.won, state.wrongCount);
+    if (state.done) {
+      onGameEnd?.(state.won, state.wrongCount);
+    }
   }, [state.done, state.won, state.wrongCount, onGameEnd]);
 
-  const ALPHABET = 'abcdefghijklmnopqrstuvwxyz'.split('');
+  const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
 
   return (
     <div className="hangman-game" role="main" aria-label="Hangman game">
@@ -131,7 +148,7 @@ const HangmanGame: React.FC<HangmanGameProps> = ({ courseId, difficulty, onGameE
         {ALPHABET.map(letter => {
           const guessed = state.guessed.has(letter);
           const correct = guessed && state.word.includes(letter);
-          const wrong   = guessed && !state.word.includes(letter);
+          const wrong = guessed && !state.word.includes(letter);
           return (
             <button
               key={letter}
@@ -171,8 +188,8 @@ const HangmanGame: React.FC<HangmanGameProps> = ({ courseId, difficulty, onGameE
           role="alert"
         >
           {state.won
-            ? `Correct! The word was "${state.word.toUpperCase()}" 🎉`
-            : `Game over. The word was "${state.word.toUpperCase()}"`}
+            ? `Correct! The word was "${state.word}" 🎉`
+            : `Game over. The word was "${state.word}"`}
         </div>
       )}
 

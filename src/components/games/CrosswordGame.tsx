@@ -1,370 +1,508 @@
-// components/games/CrosswordGame.tsx
-// Educational Games — Issue #545
-// Drop into: src/components/games/CrosswordGame.tsx
-
-import React, { useState, useCallback, useRef, useEffect } from 'react';
+// components/games/CrosswordGame.tsx (Fixed version)
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { CrosswordPuzzle, CrosswordWord, CourseId } from '../../types/games';
-import { getDailyCrossword } from '../../data/wordBank';
-
-// ─── Types ────────────────────────────────────────────────────────────────────
+import { getDailyCrossword, getRandomCrossword } from '../../data/wordBank';
 
 interface CrosswordGameProps {
   courseId: CourseId;
-  puzzle?: CrosswordPuzzle; // Pass explicitly, or component will load daily puzzle
-  onComplete?: (completionPct: number) => void;
+  puzzle?: CrosswordPuzzle;
+  onComplete?: (completionPct: number, timeTaken?: number) => void;
 }
 
-interface CWState {
-  puzzle: CrosswordPuzzle;
-  grid: (string | null)[][];       // null = black cell, string = answer letter
-  entered: string[][];             // what the user has typed
-  activeWordIdx: number | null;
-  activeCell: { r: number; c: number } | null;
-  cellNums: Record<string, number>;
-  done: boolean;
+interface CellPosition {
+  row: number;
+  col: number;
 }
 
-// ─── Helpers ──────────────────────────────────────────────────────────────────
+interface GameState {
+  puzzle: CrosswordPuzzle | null;
+  grid: (string | null)[][];
+  userInputs: string[][];
+  cellNumbers: Record<string, number>;
+  activeRow: number | null;
+  activeCol: number | null;
+  activeWordId: string | null;
+  completed: boolean;
+  startTime: number | null;
+  elapsedTime: number;
+  filledCount: number;
+  totalCount: number;
+}
 
+// Helper functions
 function buildGrid(puzzle: CrosswordPuzzle): {
   grid: (string | null)[][];
-  cellNums: Record<string, number>;
+  cellNumbers: Record<string, number>;
 } {
-  const grid: (string | null)[][] = Array.from({ length: puzzle.size }, () =>
-    Array(puzzle.size).fill(null),
-  );
-  const cellNums: Record<string, number> = {};
+  const size = puzzle.size;
+  const grid: (string | null)[][] = Array(size).fill(null).map(() => Array(size).fill(null));
+  const cellNumbers: Record<string, number> = {};
 
-  puzzle.words.forEach(w => {
-    for (let i = 0; i < w.word.length; i++) {
-      const r = w.dir === 'across' ? w.row : w.row + i;
-      const c = w.dir === 'across' ? w.col + i : w.col;
-      grid[r][c] = w.word[i].toUpperCase();
-      if (i === 0) cellNums[`${r},${c}`] = w.num;
+  puzzle.words.forEach(word => {
+    for (let i = 0; i < word.word.length; i++) {
+      const row = word.dir === 'across' ? word.row : word.row + i;
+      const col = word.dir === 'across' ? word.col + i : word.col;
+      
+      if (row < size && col < size) {
+        grid[row][col] = word.word[i].toUpperCase();
+        if (i === 0) {
+          cellNumbers[`${row},${col}`] = word.num;
+        }
+      }
     }
   });
 
-  return { grid, cellNums };
+  return { grid, cellNumbers };
 }
 
-function getCellsForWord(w: CrosswordWord): Array<{ r: number; c: number }> {
-  return Array.from({ length: w.word.length }, (_, i) => ({
-    r: w.dir === 'across' ? w.row : w.row + i,
-    c: w.dir === 'across' ? w.col + i : w.col,
-  }));
+function getWordCells(word: CrosswordWord): CellPosition[] {
+  const cells: CellPosition[] = [];
+  for (let i = 0; i < word.word.length; i++) {
+    cells.push({
+      row: word.dir === 'across' ? word.row : word.row + i,
+      col: word.dir === 'across' ? word.col + i : word.col
+    });
+  }
+  return cells;
 }
 
-function calcProgress(grid: (string | null)[][], entered: string[][]): { correct: number; total: number } {
-  let correct = 0, total = 0;
-  for (let r = 0; r < grid.length; r++) {
-    for (let c = 0; c < grid[r].length; c++) {
-      if (grid[r][c] !== null) {
+function calculateProgress(grid: (string | null)[][], inputs: string[][]): { filled: number; total: number } {
+  let filled = 0;
+  let total = 0;
+  
+  for (let row = 0; row < grid.length; row++) {
+    for (let col = 0; col < grid[row].length; col++) {
+      if (grid[row][col] !== null) {
         total++;
-        if (entered[r][c] === grid[r][c]) correct++;
+        if (inputs[row]?.[col] && inputs[row][col] !== '') {
+          filled++;
+        }
       }
     }
   }
-  return { correct, total };
+  
+  return { filled, total };
 }
 
-// ─── Component ────────────────────────────────────────────────────────────────
+function findWordAtCell(puzzle: CrosswordPuzzle, row: number, col: number, direction?: 'across' | 'down'): CrosswordWord | null {
+  return puzzle.words.find(word => {
+    if (direction && word.dir !== direction) return false;
+    const cells = getWordCells(word);
+    return cells.some(cell => cell.row === row && cell.col === col);
+  }) || null;
+}
 
 const CrosswordGame: React.FC<CrosswordGameProps> = ({ courseId, puzzle: propPuzzle, onComplete }) => {
   const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
-
-  const buildState = useCallback((puzzle: CrosswordPuzzle): CWState => {
-    const { grid, cellNums } = buildGrid(puzzle);
-    const entered: string[][] = Array.from({ length: puzzle.size }, () => Array(puzzle.size).fill(''));
-    return { puzzle, grid, entered, activeWordIdx: null, activeCell: null, cellNums, done: false };
-  }, []);
-
-  const [state, setState] = useState<CWState>(() => {
-    const p = propPuzzle ?? getDailyCrossword(courseId);
-    if (!p) throw new Error(`No crossword puzzle found for course: ${courseId}`);
-    return buildState(p);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  
+  const [state, setState] = useState<GameState>(() => {
+    const puzzle = propPuzzle || getDailyCrossword(courseId);
+    if (!puzzle) throw new Error(`No crossword puzzle found for course: ${courseId}`);
+    
+    const { grid, cellNumbers } = buildGrid(puzzle);
+    const userInputs: string[][] = Array(puzzle.size).fill(null).map(() => Array(puzzle.size).fill(''));
+    const { filled, total } = calculateProgress(grid, userInputs);
+    
+    return {
+      puzzle,
+      grid,
+      userInputs,
+      cellNumbers,
+      activeRow: null,
+      activeCol: null,
+      activeWordId: null,
+      completed: false,
+      startTime: Date.now(),
+      elapsedTime: 0,
+      filledCount: filled,
+      totalCount: total
+    };
   });
 
-  const reset = useCallback(() => {
-    const p = propPuzzle ?? getDailyCrossword(courseId);
-    if (!p) return;
-    setState(buildState(p));
-  }, [propPuzzle, courseId, buildState]);
-
-  // Focused input helper
-  const focusCell = (r: number, c: number) => {
-    setTimeout(() => inputRefs.current[`${r},${c}`]?.focus(), 0);
-  };
-
-  const selectWord = (wordIdx: number, startCell?: { r: number; c: number }) => {
-    setState(prev => ({
-      ...prev,
-      activeWordIdx: wordIdx,
-      activeCell: startCell ?? getCellsForWord(prev.puzzle.words[wordIdx])[0],
-    }));
-  };
-
-  const handleCellClick = (r: number, c: number) => {
-    if (state.grid[r][c] === null) return;
-
-    // If clicking the already-active cell, toggle direction
-    const sameCell = state.activeCell?.r === r && state.activeCell?.c === c;
-    let wordIdx = state.activeWordIdx;
-
-    if (sameCell && wordIdx !== null) {
-      // Try to find a word in the other direction through this cell
-      const currentDir = state.puzzle.words[wordIdx].dir;
-      const otherDir = currentDir === 'across' ? 'down' : 'across';
-      const alt = state.puzzle.words.findIndex(
-        w => w.dir === otherDir && getCellsForWord(w).some(cell => cell.r === r && cell.c === c),
-      );
-      if (alt >= 0) wordIdx = alt;
-    } else {
-      const match = state.puzzle.words.findIndex(w =>
-        getCellsForWord(w).some(cell => cell.r === r && cell.c === c),
-      );
-      if (match >= 0) wordIdx = match;
+  // Timer effect
+  useEffect(() => {
+    if (state.startTime && !state.completed) {
+      timerRef.current = setInterval(() => {
+        setState(prev => ({
+          ...prev,
+          elapsedTime: Math.floor((Date.now() - (prev.startTime || 0)) / 1000)
+        }));
+      }, 1000);
     }
+    
+    return () => {
+      if (timerRef.current) clearInterval(timerRef.current);
+    };
+  }, [state.startTime, state.completed]);
 
-    setState(prev => ({ ...prev, activeCell: { r, c }, activeWordIdx: wordIdx }));
-    focusCell(r, c);
-  };
-
-  const handleInput = (r: number, c: number, value: string) => {
-    const letter = value.toUpperCase().slice(-1);
-
-    setState(prev => {
-      const entered = prev.entered.map(row => [...row]);
-      entered[r][c] = letter;
-
-      // Advance cursor along active word
-      let nextCell = prev.activeCell;
-      if (letter && prev.activeWordIdx !== null) {
-        const word = prev.puzzle.words[prev.activeWordIdx];
-        const cells = getCellsForWord(word);
-        const idx = cells.findIndex(cell => cell.r === r && cell.c === c);
-        if (idx >= 0 && idx < cells.length - 1) {
-          nextCell = cells[idx + 1];
-        }
-      }
-
-      const { correct, total } = calcProgress(prev.grid, entered);
-      const done = correct === total && total > 0;
-      return { ...prev, entered, activeCell: nextCell, done };
-    });
-
-    if (letter) {
-      const word = state.activeWordIdx !== null ? state.puzzle.words[state.activeWordIdx] : null;
-      if (word) {
-        const cells = getCellsForWord(word);
-        const idx = cells.findIndex(cell => cell.r === r && cell.c === c);
-        if (idx >= 0 && idx < cells.length - 1) {
-          focusCell(cells[idx + 1].r, cells[idx + 1].c);
-        }
-      }
-    }
-  };
-
-  const handleKeyDown = (r: number, c: number, e: React.KeyboardEvent) => {
-    if (e.key === 'Backspace') {
-      setState(prev => {
-        if (prev.entered[r][c]) {
-          const entered = prev.entered.map(row => [...row]);
-          entered[r][c] = '';
-          return { ...prev, entered };
-        }
-        // Move back
-        if (prev.activeWordIdx !== null) {
-          const word = prev.puzzle.words[prev.activeWordIdx];
-          const cells = getCellsForWord(word);
-          const idx = cells.findIndex(cell => cell.r === r && cell.c === c);
-          if (idx > 0) {
-            const prevCell = cells[idx - 1];
-            focusCell(prevCell.r, prevCell.c);
-            return { ...prev, activeCell: prevCell };
+  // Check completion
+  useEffect(() => {
+    if (!state.completed && state.filledCount === state.totalCount && state.totalCount > 0) {
+      // Verify all answers are correct
+      let allCorrect = true;
+      for (let row = 0; row < state.grid.length; row++) {
+        for (let col = 0; col < state.grid[row].length; col++) {
+          if (state.grid[row][col] !== null) {
+            const userValue = state.userInputs[row]?.[col];
+            const correctValue = state.grid[row][col];
+            if (!userValue || userValue.toUpperCase() !== correctValue) {
+              allCorrect = false;
+              break;
+            }
           }
         }
-        return prev;
-      });
+      }
+      
+      if (allCorrect) {
+        setState(prev => ({ ...prev, completed: true }));
+        onComplete?.(100, state.elapsedTime);
+      }
     }
+  }, [state.filledCount, state.totalCount, state.completed, state.grid, state.userInputs, state.elapsedTime, onComplete]);
+
+  const focusCell = useCallback((row: number, col: number) => {
+    setTimeout(() => {
+      const key = `${row},${col}`;
+      inputRefs.current[key]?.focus();
+    }, 50);
+  }, []);
+
+  const updateProgress = useCallback((inputs: string[][]) => {
+    const { filled, total } = calculateProgress(state.grid, inputs);
+    setState(prev => ({ ...prev, filledCount: filled, totalCount: total, userInputs: inputs }));
+  }, [state.grid]);
+
+  const handleCellClick = useCallback((row: number, col: number) => {
+    if (!state.puzzle || state.grid[row][col] === null) return;
+    
+    let activeWord = findWordAtCell(state.puzzle, row, col, undefined);
+    let activeWordId = activeWord ? `${activeWord.dir}-${activeWord.num}` : null;
+    
+    setState(prev => ({
+      ...prev,
+      activeRow: row,
+      activeCol: col,
+      activeWordId
+    }));
+    
+    focusCell(row, col);
+  }, [state.puzzle, state.grid, focusCell]);
+
+  const handleInputChange = useCallback((row: number, col: number, value: string) => {
+    if (!state.puzzle || state.grid[row][col] === null) return;
+    
+    const letter = value.toUpperCase().slice(0, 1);
+    const newInputs = [...state.userInputs];
+    
+    if (!newInputs[row]) newInputs[row] = [];
+    newInputs[row][col] = letter;
+    
+    updateProgress(newInputs);
+    
+    // Auto-advance to next cell in active word
+    if (letter && state.activeWordId && state.puzzle) {
+      const [dir, num] = state.activeWordId.split('-');
+      const word = state.puzzle.words.find(w => w.dir === dir && w.num === parseInt(num));
+      
+      if (word) {
+        const cells = getWordCells(word);
+        const currentIndex = cells.findIndex(cell => cell.row === row && cell.col === col);
+        
+        if (currentIndex >= 0 && currentIndex < cells.length - 1) {
+          const nextCell = cells[currentIndex + 1];
+          setState(prev => ({
+            ...prev,
+            activeRow: nextCell.row,
+            activeCol: nextCell.col
+          }));
+          focusCell(nextCell.row, nextCell.col);
+        }
+      }
+    }
+  }, [state.puzzle, state.userInputs, state.activeWordId, updateProgress, focusCell]);
+
+  const handleKeyDown = useCallback((row: number, col: number, e: React.KeyboardEvent) => {
+    if (e.key === 'Backspace') {
+      e.preventDefault();
+      
+      const currentValue = state.userInputs[row]?.[col];
+      
+      if (currentValue && currentValue !== '') {
+        // Clear current cell
+        const newInputs = [...state.userInputs];
+        if (newInputs[row]) newInputs[row][col] = '';
+        updateProgress(newInputs);
+      } else if (state.activeWordId && state.puzzle) {
+        // Move to previous cell
+        const [dir, num] = state.activeWordId.split('-');
+        const word = state.puzzle.words.find(w => w.dir === dir && w.num === parseInt(num));
+        
+        if (word) {
+          const cells = getWordCells(word);
+          const currentIndex = cells.findIndex(cell => cell.row === row && cell.col === col);
+          
+          if (currentIndex > 0) {
+            const prevCell = cells[currentIndex - 1];
+            setState(prev => ({
+              ...prev,
+              activeRow: prevCell.row,
+              activeCol: prevCell.col
+            }));
+            focusCell(prevCell.row, prevCell.col);
+          }
+        }
+      }
+    }
+  }, [state.userInputs, state.activeWordId, state.puzzle, updateProgress, focusCell]);
+
+  const handleNewPuzzle = useCallback(() => {
+    const newPuzzle = getRandomCrossword(courseId);
+    if (!newPuzzle) return;
+    
+    const { grid, cellNumbers } = buildGrid(newPuzzle);
+    const userInputs: string[][] = Array(newPuzzle.size).fill(null).map(() => Array(newPuzzle.size).fill(''));
+    const { filled, total } = calculateProgress(grid, userInputs);
+    
+    setState({
+      puzzle: newPuzzle,
+      grid,
+      userInputs,
+      cellNumbers,
+      activeRow: null,
+      activeCol: null,
+      activeWordId: null,
+      completed: false,
+      startTime: Date.now(),
+      elapsedTime: 0,
+      filledCount: filled,
+      totalCount: total
+    });
+  }, [courseId]);
+
+  const handleCheckAnswers = useCallback(() => {
+    const newInputs = [...state.userInputs];
+    let hasChanges = false;
+    
+    for (let row = 0; row < state.grid.length; row++) {
+      for (let col = 0; col < state.grid[row].length; col++) {
+        const gridValue = state.grid[row][col];
+        if (gridValue !== null) {
+          const userValue = state.userInputs[row]?.[col];
+          const userValueUpper = userValue ? userValue.toUpperCase() : '';
+          const correctValue = gridValue;
+          
+          if (!userValueUpper || userValueUpper !== correctValue) {
+            if (!newInputs[row]) newInputs[row] = [];
+            newInputs[row][col] = correctValue;
+            hasChanges = true;
+          }
+        }
+      }
+    }
+    
+    if (hasChanges) {
+      updateProgress(newInputs);
+    }
+  }, [state.grid, state.userInputs, updateProgress]);
+
+  const handleRevealAll = useCallback(() => {
+    const newInputs = [...state.userInputs];
+    
+    for (let row = 0; row < state.grid.length; row++) {
+      for (let col = 0; col < state.grid[row].length; col++) {
+        const gridValue = state.grid[row][col];
+        if (gridValue !== null) {
+          if (!newInputs[row]) newInputs[row] = [];
+          newInputs[row][col] = gridValue;
+        }
+      }
+    }
+    
+    updateProgress(newInputs);
+  }, [state.grid, updateProgress]);
+
+  const getHighlightedCells = useCallback((): Set<string> => {
+    const highlighted = new Set<string>();
+    
+    if (state.activeWordId && state.puzzle) {
+      const [dir, num] = state.activeWordId.split('-');
+      const word = state.puzzle.words.find(w => w.dir === dir && w.num === parseInt(num));
+      
+      if (word) {
+        getWordCells(word).forEach(cell => {
+          highlighted.add(`${cell.row},${cell.col}`);
+        });
+      }
+    }
+    
+    return highlighted;
+  }, [state.activeWordId, state.puzzle]);
+
+  const formatTime = (seconds: number): string => {
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
 
-  // Notify parent on completion
-  const { correct, total } = calcProgress(state.grid, state.entered);
-  useEffect(() => {
-    if (state.done) onComplete?.(total > 0 ? Math.round((correct / total) * 100) : 0);
-  }, [state.done, correct, total, onComplete]);
+  const highlightedCells = getHighlightedCells();
+  const acrossWords = state.puzzle?.words.filter(w => w.dir === 'across') || [];
+  const downWords = state.puzzle?.words.filter(w => w.dir === 'down') || [];
+  const progressPercent = state.totalCount > 0 ? (state.filledCount / state.totalCount) * 100 : 0;
 
-  const highlightSet = new Set<string>();
-  if (state.activeWordIdx !== null) {
-    getCellsForWord(state.puzzle.words[state.activeWordIdx]).forEach(cell =>
-      highlightSet.add(`${cell.r},${cell.c}`),
-    );
-  }
-
-  const progressPct = total > 0 ? Math.round((correct / total) * 100) : 0;
-  const acrossWords = state.puzzle.words.filter(w => w.dir === 'across');
-  const downWords   = state.puzzle.words.filter(w => w.dir === 'down');
+  if (!state.puzzle) return <div>Loading puzzle...</div>;
 
   return (
     <div className="crossword-game">
-      {/* Progress bar */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-        <span style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
-          {correct}/{total} letters correct
-        </span>
-        <button
-          onClick={reset}
-          style={{
-            padding: '4px 12px', fontSize: 12,
-            border: '0.5px solid var(--color-border-secondary)',
-            borderRadius: 'var(--border-radius-md)',
-            cursor: 'pointer', background: 'var(--color-background-primary)',
-            color: 'var(--color-text-primary)',
-          }}
-        >
-          Reset
-        </button>
-      </div>
-      <div style={{ height: 6, background: 'var(--color-border-tertiary)', borderRadius: 3, overflow: 'hidden', marginBottom: 16 }}>
-        <div style={{ height: '100%', width: `${progressPct}%`, background: '#378ADD', borderRadius: 3, transition: 'width 0.3s' }} />
+      {/* Header with Timer and Progress */}
+      <div className="crossword-header">
+        <div className="puzzle-title">
+          <h3>{state.puzzle.title || 'MERN Crossword'}</h3>
+          {state.startTime && !state.completed && (
+            <span className="timer">⏱️ {formatTime(state.elapsedTime)}</span>
+          )}
+        </div>
+        
+        <div className="progress-section">
+          <div className="progress-stats">
+            <span>{state.filledCount}/{state.totalCount} letters</span>
+            <span>{Math.round(progressPercent)}%</span>
+          </div>
+          <div className="progress-bar">
+            <div className="progress-fill" style={{ width: `${progressPercent}%` }} />
+          </div>
+        </div>
+        
+        <div className="control-buttons">
+          <button onClick={handleCheckAnswers} className="btn-check">✓ Check Answers</button>
+          <button onClick={handleRevealAll} className="btn-reveal">🔍 Reveal All</button>
+          <button onClick={handleNewPuzzle} className="btn-new">🎲 New Puzzle</button>
+        </div>
       </div>
 
-      {/* Grid */}
-      <div style={{ overflowX: 'auto', marginBottom: 16 }}>
-        <div
-          style={{
-            display: 'inline-grid',
-            gridTemplateColumns: `repeat(${state.puzzle.size}, 34px)`,
-            gap: 2,
-            background: 'var(--color-border-tertiary)',
-            padding: 2,
-            borderRadius: 4,
+    {/* Crossword Grid */}
+      <div className="crossword-container">
+        <div 
+          className="crossword-grid" 
+          style={{ 
+            gridTemplateColumns: `repeat(${state.puzzle!.size}, 50px)` 
           }}
-          role="grid"
-          aria-label="Crossword grid"
         >
-          {Array.from({ length: state.puzzle.size }, (_, r) =>
-            Array.from({ length: state.puzzle.size }, (_, c) => {
-              const key = `${r},${c}`;
-              const isBlack = state.grid[r][c] === null;
-              const isActive = state.activeCell?.r === r && state.activeCell?.c === c;
-              const isHighlight = highlightSet.has(key);
-              const isCorrect = !isBlack && state.entered[r][c] === state.grid[r][c] && state.entered[r][c] !== '';
-
+          {Array.from({ length: state.puzzle!.size }, (_, row) =>
+            Array.from({ length: state.puzzle!.size }, (_, col) => {
+              const isBlack = state.grid[row]?.[col] === null;
+              const key = `${row},${col}`;
+              const isActive = state.activeRow === row && state.activeCol === col;
+              const isHighlighted = highlightedCells.has(key);
+              const userValue = state.userInputs[row]?.[col] || '';
+              const gridValue = state.grid[row]?.[col];
+              const isCorrect = !isBlack && userValue && gridValue && userValue.toUpperCase() === gridValue;
+              const isIncorrect = !isBlack && userValue && gridValue && userValue.toUpperCase() !== gridValue;
+              
+              let cellClass = 'crossword-cell';
+              if (isBlack) cellClass += ' black-cell';
+              if (isActive) cellClass += ' active-cell';
+              if (isHighlighted && !isActive) cellClass += ' highlighted-cell';
+              if (isCorrect) cellClass += ' correct-cell';
+              if (isIncorrect) cellClass += ' incorrect-cell';
+              
               return (
                 <div
                   key={key}
-                  role="gridcell"
-                  style={{
-                    width: 34, height: 34,
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    position: 'relative',
-                    background: isBlack
-                      ? 'var(--color-text-primary)'
-                      : isActive
-                      ? 'var(--color-background-info)'
-                      : isCorrect
-                      ? 'var(--color-background-success)'
-                      : isHighlight
-                      ? 'var(--color-background-secondary)'
-                      : 'var(--color-background-primary)',
-                    cursor: isBlack ? 'default' : 'pointer',
-                  }}
-                  onClick={() => !isBlack && handleCellClick(r, c)}
+                  className={cellClass}
+                  onClick={() => !isBlack && handleCellClick(row, col)}
                 >
-                  {state.cellNums[key] && (
-                    <span style={{ position: 'absolute', top: 1, left: 2, fontSize: 8, color: 'var(--color-text-secondary)', userSelect: 'none' }}>
-                      {state.cellNums[key]}
-                    </span>
+                  {state.cellNumbers[key] && (
+                    <span className="cell-number">{state.cellNumbers[key]}</span>
                   )}
                   {!isBlack && (
                     <input
                       ref={el => { inputRefs.current[key] = el; }}
+                      type="text"
                       maxLength={1}
-                      value={state.entered[r][c]}
-                      onChange={e => handleInput(r, c, e.target.value)}
-                      onKeyDown={e => handleKeyDown(r, c, e)}
-                      onClick={() => handleCellClick(r, c)}
-                      aria-label={`Cell ${r + 1},${c + 1}`}
-                      style={{
-                        width: '100%', height: '100%',
-                        border: 'none', background: 'transparent',
-                        textAlign: 'center', fontSize: 14, fontWeight: 500,
-                        outline: 'none', textTransform: 'uppercase',
-                        color: 'var(--color-text-primary)', cursor: 'pointer',
-                      }}
+                      value={userValue}
+                      onChange={e => handleInputChange(row, col, e.target.value)}
+                      onKeyDown={e => handleKeyDown(row, col, e)}
+                      className="cell-input"
+                      aria-label={`Cell ${row + 1}, ${col + 1}`}
                     />
                   )}
                 </div>
               );
-            }),
+            })
           )}
         </div>
       </div>
 
-      {/* Clues */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, fontSize: 12 }}>
-        <div>
-          <h4 style={{ fontSize: 11, fontWeight: 500, color: 'var(--color-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 6 }}>
-            Across
-          </h4>
-          {acrossWords.map(w => {
-            const idx = state.puzzle.words.indexOf(w);
-            const isActive = state.activeWordIdx === idx;
+      {/* Clues Section */}
+      <div className="clues-container">
+        <div className="clues-column">
+          <h4>Across</h4>
+          {acrossWords.map(word => {
+            const wordId = `${word.dir}-${word.num}`;
+            const isActive = state.activeWordId === wordId;
+            
             return (
               <div
-                key={w.num + w.dir}
-                onClick={() => selectWord(idx)}
-                style={{
-                  padding: '4px 6px', borderRadius: 4, cursor: 'pointer',
-                  marginBottom: 2, lineHeight: 1.4,
-                  background: isActive ? 'var(--color-background-info)' : 'transparent',
-                  color: isActive ? 'var(--color-text-info)' : 'var(--color-text-secondary)',
+                key={wordId}
+                className={`clue-item ${isActive ? 'active-clue' : ''}`}
+                onClick={() => {
+                  const cells = getWordCells(word);
+                  if (cells.length > 0) {
+                    setState(prev => ({
+                      ...prev,
+                      activeRow: cells[0].row,
+                      activeCol: cells[0].col,
+                      activeWordId: wordId
+                    }));
+                    focusCell(cells[0].row, cells[0].col);
+                  }
                 }}
               >
-                <strong style={{ color: 'var(--color-text-primary)' }}>{w.num}.</strong> {w.clue}
+                <span className="clue-number">{word.num}.</span>
+                <span className="clue-text">{word.clue}</span>
+                <span className="clue-length">({word.word.length})</span>
               </div>
             );
           })}
         </div>
-        <div>
-          <h4 style={{ fontSize: 11, fontWeight: 500, color: 'var(--color-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 6 }}>
-            Down
-          </h4>
-          {downWords.map(w => {
-            const idx = state.puzzle.words.indexOf(w);
-            const isActive = state.activeWordIdx === idx;
+        
+        <div className="clues-column">
+          <h4>Down</h4>
+          {downWords.map(word => {
+            const wordId = `${word.dir}-${word.num}`;
+            const isActive = state.activeWordId === wordId;
+            
             return (
               <div
-                key={w.num + w.dir}
-                onClick={() => selectWord(idx)}
-                style={{
-                  padding: '4px 6px', borderRadius: 4, cursor: 'pointer',
-                  marginBottom: 2, lineHeight: 1.4,
-                  background: isActive ? 'var(--color-background-info)' : 'transparent',
-                  color: isActive ? 'var(--color-text-info)' : 'var(--color-text-secondary)',
+                key={wordId}
+                className={`clue-item ${isActive ? 'active-clue' : ''}`}
+                onClick={() => {
+                  const cells = getWordCells(word);
+                  if (cells.length > 0) {
+                    setState(prev => ({
+                      ...prev,
+                      activeRow: cells[0].row,
+                      activeCol: cells[0].col,
+                      activeWordId: wordId
+                    }));
+                    focusCell(cells[0].row, cells[0].col);
+                  }
                 }}
               >
-                <strong style={{ color: 'var(--color-text-primary)' }}>{w.num}.</strong> {w.clue}
+                <span className="clue-number">{word.num}.</span>
+                <span className="clue-text">{word.clue}</span>
+                <span className="clue-length">({word.word.length})</span>
               </div>
             );
           })}
         </div>
       </div>
 
-      {/* Completion banner */}
-      {state.done && (
-        <div
-          role="alert"
-          style={{
-            marginTop: 16, padding: '10px 16px',
-            borderRadius: 'var(--border-radius-md)',
-            textAlign: 'center', fontSize: 14, fontWeight: 500,
-            background: 'var(--color-background-success)',
-            color: 'var(--color-text-success)',
-          }}
-        >
-          Puzzle complete! Excellent work 🎉
+      {/* Completion Banner */}
+      {state.completed && (
+        <div className="completion-banner">
+          🎉 Congratulations! You completed the puzzle in {formatTime(state.elapsedTime)}! 🎉
         </div>
       )}
     </div>
