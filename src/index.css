@@ -1,0 +1,121 @@
+:root {
+  /* Fonts */
+  font-family: Inter, system-ui, Avenir, Helvetica, Arial, sans-serif;
+  line-height: 1.5;
+  font-weight: 400;
+
+  /* Color Palette - Light Mode Default */
+  --color-background-primary: #ffffff;
+  --color-background-secondary: #f9fafb;
+  --color-background-tertiary: #f3f4f6;
+  
+  --color-text-primary: #111827;
+  --color-text-secondary: #4b5563;
+  --color-text-tertiary: #9ca3af;
+  
+  --color-border-primary: #d1d5db;
+  --color-border-secondary: #e5e7eb;
+  --color-border-tertiary: #f3f4f6;
+  
+  --color-background-info: #eff6ff;
+  --color-text-info: #2563eb;
+  --color-border-info: #bfdbfe;
+  
+  --color-background-success: #f0fdf4;
+  --color-text-success: #16a34a;
+  --color-border-success: #bbf7d0;
+  
+  --color-background-danger: #fef2f2;
+  --color-text-danger: #dc2626;
+  --color-border-danger: #fecaca;
+
+  /* UI Tokens */
+  --border-radius-md: 8px;
+  --border-radius-lg: 12px;
+  
+  background-color: var(--color-background-secondary);
+  color: var(--color-text-primary);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-background-primary: #111827;
+    --color-background-secondary: #0f172a;
+    --color-background-tertiary: #1e293b;
+    
+    --color-text-primary: #f9fafb;
+    --color-text-secondary: #9ca3af;
+    --color-text-tertiary: #6b7280;
+    
+    --color-border-primary: #374151;
+    --color-border-secondary: #1f2937;
+    --color-border-tertiary: #2d3748;
+    
+    --color-background-info: #1e3a8a;
+    --color-text-info: #60a5fa;
+    
+    --color-background-success: #064e3b;
+    --color-text-success: #4ade80;
+    
+    --color-background-danger: #7f1d1d;
+    --color-text-danger: #f87171;
+  }
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 2rem;
+}
+
+.app-container {
+  width: 100%;
+  max-width: 800px;
+  padding: 2rem;
+  background: var(--color-background-primary);
+  border-radius: var(--border-radius-lg);
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
+  border: 1px solid var(--color-border-secondary);
+}
+
+header {
+  margin-bottom: 2rem;
+  border-bottom: 1px solid var(--color-border-tertiary);
+  padding-bottom: 1rem;
+}
+
+header h1 {
+  margin: 0;
+  font-size: 2rem;
+  background: linear-gradient(135deg, #378ADD 0%, #639922 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+header p {
+  margin: 0.5rem 0 0;
+  color: var(--color-text-secondary);
+  font-size: 0.9rem;
+}
+
+main {
+  min-height: 500px;
+}
+
+footer {
+  margin-top: 3rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--color-border-tertiary);
+  text-align: center;
+  font-size: 0.8rem;
+  color: var(--color-text-tertiary);
+}
+
+/* Base styles for buttons and inputs inside the game */
+button:focus-visible, input:focus-visible {
+  outline: 2px solid var(--color-text-info);
+  outline-offset: 2px;
+}
