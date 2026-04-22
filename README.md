@@ -1,114 +1,105 @@
-# Educational Games — Issue #545
+# ViBe Gamification 🎮
 
-Interactive educational games (Hangman & Crossword) embedded in the student dashboard, tailored to their enrolled course (e.g. MERN).
+Interactive educational games integrated into the student dashboard to enhance engagement and learning outcomes.
 
----
+## 🚀 Overview
 
-## Files in this PR
+ViBe Gamification brings a suite of interactive games (Hangman & Crossword) tailored to students' enrolled courses. Whether it's MERN, Python, or DevOps, students can reinforce their knowledge through daily challenges and track their progress.
 
-```
+## ✨ Key Features
+
+- **🎯 Course-Aware Challenges**: Content is dynamically scoped to the student's current course (MERN, React, Node, Python, DevOps).
+- **🕹️ Interactive Games**:
+  - **Hangman**: SVG-based gallows, keyboard support, and hint system.
+  - **Crossword**: Intelligent grid movement, progress tracking, and validation.
+- **🔥 Daily Streaks**: Encourages daily participation with a 7-day streak display.
+- **🎨 Modern UI/UX**: Built with React, Lucide icons, and a themeable design system that supports light/dark modes.
+- **📱 Responsive Design**: Fully accessible and works across different screen sizes.
+
+## 🛠️ Tech Stack
+
+- **Frontend**: [React](https://reactjs.org/) + [Vite](https://vitejs.dev/)
+- **Language**: [TypeScript](https://www.typescriptlang.org/)
+- **Icons**: [Lucide React](https://lucide.dev/)
+- **Styling**: Vanilla CSS (Modern CSS Variables)
+
+## 📁 Project Structure
+
+```text
 src/
-├── types/
-│   └── games.ts              ← All TypeScript interfaces
-├── data/
-│   └── wordBank.ts           ← Word banks + crossword puzzles per course
-├── components/games/
-│   ├── GamesWidget.tsx       ← Top-level embed component (use this in the dashboard)
-│   ├── HangmanGame.tsx       ← Hangman game component
-│   └── CrosswordGame.tsx     ← Crossword game component
-└── routes/
-    └── games.ts              ← Express API routes
+├── components/games/    # Core game components (Hangman, Crossword, Widget)
+├── data/               # Word banks and puzzle definitions
+├── types/              # TypeScript interfaces and types
+├── utils/              # Helper functions and generators
+└── routes/             # Backend API route definitions
 ```
 
----
+## 🏗️ Getting Started
 
-## How to embed in the student dashboard
+### Prerequisites
+
+- Node.js (v18 or higher)
+- npm or yarn
+
+### Installation
+
+1. Clone the repository:
+   ```bash
+   git clone <repository-url>
+   ```
+2. Install dependencies:
+   ```bash
+   npm install
+   ```
+3. Start the development server:
+   ```bash
+   npm run dev
+   ```
+
+## 🧩 Integration Guide
+
+### Embedding the Games Widget
+
+To add the games to the student dashboard:
 
 ```tsx
 import GamesWidget from './components/games/GamesWidget';
 
-// Inside your StudentDashboard component:
-<GamesWidget
-  studentId={currentUser.id}
-  enrolledCourseId="mern"         // from the student's enrolled courses
-  onScoreSaved={(score) => {
-    fetch('/api/games/score', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(score),
-    });
-  }}
-/>
+function StudentDashboard() {
+  return (
+    <GamesWidget
+      studentId={currentUser.id}
+      enrolledCourseId="mern"
+      onScoreSaved={(score) => {
+        // Save score to your backend
+        console.log('Score saved:', score);
+      }}
+    />
+  );
+}
 ```
 
----
+### Backend Setup
 
-## Backend setup
-
-Register the router in `app.ts` / `server.ts`:
+Register the games router in your Express application:
 
 ```ts
 import gamesRouter from './routes/games';
 app.use('/api/games', gamesRouter);
 ```
 
-### API endpoints
+## 📊 API Reference
 
-| Method | Path                           | Description                          |
-|--------|--------------------------------|--------------------------------------|
-| GET    | `/api/games/daily-challenge`   | Today's hangman word + crossword     |
-| POST   | `/api/games/score`             | Save a game result                   |
-| GET    | `/api/games/progress/:userId`  | Get student's streak & history       |
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/api/games/daily-challenge` | Fetch today's hangman word and crossword grid |
+| `POST` | `/api/games/score` | Save a student's game result |
+| `GET` | `/api/games/progress/:userId` | Retrieve student streak and game history |
 
-Query params for GET daily-challenge: `?courseId=mern`
+## 🤝 Contributing
 
----
-
-## Adding more courses / words
-
-Open `src/data/wordBank.ts` and add entries to `HANGMAN_WORDS` and `CROSSWORD_PUZZLES`:
-
-```ts
-python: [
-  { word: 'generator', hint: 'Function using yield instead of return', difficulty: 'medium' },
-  ...
-],
-```
-
-For crosswords, place words carefully — cells must overlap correctly (shared letters at intersections). Validate with the grid builder before committing.
+We welcome contributions! Please check the `TODO` section in the original documentation or open an issue to discuss new features.
 
 ---
 
-## Supported courses
-
-| courseId | Label                   |
-|----------|-------------------------|
-| `mern`   | MERN Stack Development  |
-| `react`  | React Fundamentals      |
-| `node`   | Node.js & Express       |
-| `python` | Python Development      |
-| `devops` | DevOps & Cloud          |
-
----
-
-## Features
-
-- Hangman game with SVG gallows, keyboard support, hint display
-- Crossword with click-to-select, auto-advance cursor, progress bar
-- Course-aware: word banks are scoped per course
-- Daily challenge rotation (by date)
-- Score saving via callback (plug into any API)
-- 7-day streak display
-- Fully typed with TypeScript
-- Accessible (ARIA labels, keyboard navigation)
-- Works with your existing CSS variable theme (light + dark mode)
-
----
-
-## TODO for team integration
-
-- [ ] Wire `onScoreSaved` to your real API call
-- [ ] Replace mock data in `routes/games.ts` with real DB models
-- [ ] Fetch `streakDays` from `GET /api/games/progress/:userId` in `GamesWidget.tsx`
-- [ ] Add more crossword puzzles to `wordBank.ts` (currently 2 for MERN)
-- [ ] Hook up course enrollment: pass `enrolledCourseId` from the student's profile
+Developed with ❤️ for the ViBe Platform.
