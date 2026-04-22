@@ -96,10 +96,4 @@ app.use('/api/games', gamesRouter);
 | `POST` | `/api/games/score` | Save a student's game result |
 | `GET` | `/api/games/progress/:userId` | Retrieve student streak and game history |
 
-## 🤝 Contributing
 
-We welcome contributions! Please check the `TODO` section in the original documentation or open an issue to discuss new features.
-
----
-
-Developed with ❤️ for the ViBe Platform.
